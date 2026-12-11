@@ -13,6 +13,7 @@ from game_logic import check_password, clue_text, finish_game, get_hint, inspect
 
 ROOT = Path(__file__).resolve().parent
 scene_component = components.declare_component("room_hotspots", path=str(ROOT / "hotspots"))
+code_component = components.declare_component("escape_code", path=str(ROOT / "code_entry"))
 st.set_page_config(page_title="노답탈출 · BACKROOMS", layout="wide")
 st.markdown(f"<style>{(ROOT / 'style.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
 
@@ -20,6 +21,7 @@ session = st.session_state
 for key, default in {
     "screen": "main", "game": None, "difficulty_choice": "NORMAL", "dialog_request": None,
     "effects": True, "markers": True, "message": "", "run_number": 0, "hotspot_seen": None,
+    "code_seen": None, "inspected": set(),
 }.items():
     session.setdefault(key, default)
 
@@ -57,6 +59,8 @@ def begin():
     session.game["effects_enabled"] = session.effects
     session.run_number += 1
     session.hotspot_seen = None
+    session.code_seen = None
+    session.inspected = set()
     session.message = ""
     go("play")
 
@@ -116,23 +120,30 @@ def observe(object_id):
     result = inspect_object(session.game, object_id)
     reroute_finished()
     if result is not None:
+        session.inspected.add(object_id)
         session.dialog_request = ("inspect", (object_id, result))
         st.rerun()
 
 
+def clear_dialog_request():
+    """상단 X로 팝업을 닫은 뒤 같은 팝업이 다시 열리지 않도록 한다."""
+    session.dialog_request = None
+
+
 def close_dialog():
     """팝업 요청을 소비하고 탐색 화면을 다시 그린다."""
-    session.dialog_request = None
+    clear_dialog_request()
     st.rerun()
 
 
-@st.dialog("현장 조사", dismissible=False, width="medium")
+@st.dialog("현장 조사", width="medium", on_dismiss=clear_dialog_request)
 def investigation(object_id, result):
     """획득 단서와 확대 이미지를 보여 주고 지정된 아이템 사용을 처리한다."""
     reroute_finished()
     state = session.game
     title, description, detail_image = result
     st.subheader(title)
+    st.caption("✓ 조사 완료")
     if detail_image:
         image(detail_image, title)
     else:
@@ -157,8 +168,6 @@ def investigation(object_id, result):
     item = targets.get(object_id)
     if item in state["inventory"] and st.button(f"{ITEMS[item]} 사용", type="primary"):
         _, session.message = use_item(state, item, object_id)
-        close_dialog()
-    if st.button("닫기", key="inspect_close"):
         close_dialog()
 
 
@@ -219,11 +228,18 @@ def render_play():
     visual = state["room_states"][level]
     suffix = "_changed" if visual["changed"] else ""
     objects = room["objects"]
+    exit_bounds = {0: (53.3, 28.9, 11.7, 33), 1: (55.8, 29.8, 8.5, 32.2)}
+    door = None
+    if visual["unlocked"] and level in exit_bounds:
+        x, y, width, height = exit_bounds[level]
+        door = {"id": "exit", "name": "다음 공간으로 이동", "x": x, "y": y, "width": width, "height": height}
     # 반환 이벤트의 ID를 기억하여 팝업을 닫을 때 같은 클릭을 다시 처리하지 않는다.
     event = scene_component(
         source=asset_uri(f"backgrounds/level_{level:02}{suffix}.webp"),
         title=room["title"], variant=level,
-        points=[{"id": key, "name": obj[0], "x": obj[3][0], "y": obj[3][1]} for key, obj in objects.items()],
+        points=[{"id": key, "name": obj[0], "x": obj[3][0], "y": obj[3][1], "inspected": key in session.inspected}
+                for key, obj in objects.items()],
+        door=door,
         markers=state["show_hotspots"], effects=state["effects_enabled"],
         key=f"scene_{session.run_number}_{level}{suffix}", default=None,
     )
@@ -231,6 +247,11 @@ def render_play():
         session.hotspot_seen = event.get("nonce")
         if event.get("id") in objects:
             observe(event["id"])
+        elif event.get("id") == "exit" and door:
+            if next_level(state):
+                session.message = ""
+                go("play")
+            reroute_finished()
     if visual["changed"]:
         st.info(room["change"])
     if session.message:
@@ -238,7 +259,8 @@ def render_play():
     st.subheader("조사")
     for column_start in range(0, len(objects), 3):
         for column, (key, obj) in zip(st.columns(3), list(objects.items())[column_start:column_start + 3]):
-            if column.button(obj[0], key=key, width="stretch"):
+            label = f"{obj[0]} · ✓ 조사 완료" if key in session.inspected else obj[0]
+            if column.button(label, key=key, width="stretch"):
                 observe(key)
     with st.expander("조사 기록 · 단서 노트"):
         if not state["discovered_clues"]:
@@ -268,19 +290,13 @@ def render_play():
             st.caption("이 공간의 힌트는 위에서 무료로 다시 읽을 수 있습니다.")
         elif st.button("힌트 요청", disabled=state["hints_remaining"] == 0):
             request_dialog("confirm", "hint")
-    if visual["unlocked"]:
-        if st.button("문을 통과한다", type="primary"):
-            if next_level(state):
-                session.message = ""
-                go("play")
+    if visual["changed"] and not visual["unlocked"]:
+        entry = code_component(key=f"code_{session.run_number}_{level}", default=None)
+        if entry and entry["nonce"] != session.code_seen:
+            session.code_seen = entry["nonce"]
+            _, session.message = check_password(state, entry["code"])
             reroute_finished()
-    elif visual["changed"]:
-        with st.form(f"password_{session.run_number}_{level}", clear_on_submit=True):
-            password = st.text_input("세 자리 암호", type="password")
-            if st.form_submit_button("암호 검증", type="primary"):
-                _, session.message = check_password(state, password)
-                reroute_finished()
-                st.rerun()
+            st.rerun()
     with st.expander("탐색 설정"):
         settings()
         abandon, restart = st.columns(2)

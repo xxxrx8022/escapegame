@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #E5E5DA; font: 16px "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  form { display: grid; gap: 8px; padding: 16px; border: 1px solid #535747; border-radius: 4px; background: #252820; }
+  label { font-size: 14px; }
+  input, button { min-height: 44px; padding: 8px 12px; border-radius: 4px; font: inherit; }
+  input { width: 100%; min-width: 0; background: #151712; color: #E5E5DA; border: 1px solid #535747; }
+  button { justify-self: start; color: #151712; background: #D0C58A; border: 1px solid #D0C58A; cursor: pointer; }
+  :focus-visible { outline: 2px solid #D0C58A; outline-offset: 2px; }
+</style>
+<form autocomplete="off">
+  <label for="room-code">세 자리 암호</label>
+  <input id="room-code" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="숫자 세 자리">
+  <button type="submit">암호 검증</button>
+</form>
+<script>
+  const input = document.getElementById("room-code");
+  const form = document.querySelector("form");
+  const parentOrigin = document.referrer ? new URL(document.referrer).origin : "*";
+  let submissions = 0;
+
+  function send(type, payload = {}) {
+    parent.postMessage({isStreamlitMessage: true, type, ...payload}, parentOrigin);
+  }
+
+  function filterCode() {
+    const value = input.value.replace(/[^0-9]/g, "").slice(0, 3);
+    if (input.value !== value) {
+      const caret = input.value.slice(0, input.selectionStart).replace(/[^0-9]/g, "").length;
+      input.value = value;
+      input.setSelectionRange(caret, caret);
+    }
+    return value;
+  }
+
+  input.addEventListener("input", filterCode);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const code = filterCode();
+    const nonce = String(performance.timeOrigin) + "-" + ++submissions;
+    input.value = "";
+    send("streamlit:setComponentValue", {dataType: "json", value: {code, nonce}});
+  });
+  new ResizeObserver(() => {
+    send("streamlit:setFrameHeight", {height: Math.ceil(form.getBoundingClientRect().height)});
+  }).observe(form);
+  send("streamlit:componentReady", {apiVersion: 1});
+</script>
+</html>

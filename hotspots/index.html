@@ -14,11 +14,13 @@
   @media (prefers-reduced-motion: reduce) { #scene.fx { animation: none; } }
   #fallback { position: absolute; inset: 0; display: grid; place-items: center; color: #e5e5da; pointer-events: none; }
   #fallback[hidden] { display: none; }
-  button { position:absolute; z-index:1; width:clamp(24px, 3.6vw, 44px); aspect-ratio:1; transform:translate(-50%, -50%); border-radius:50%; border:1px solid #d0c58a; background:#151712bb; color:#e5e5da; cursor:pointer; display:grid; place-items:center; }
-  button.off { background:transparent; border-color:transparent; }
-  button.off span { visibility:hidden; }
-  button:focus-visible, button:hover { outline:2px solid #e5e5da; background:#151712dd; }
-  button:focus-visible span, button:hover span { visibility:visible; }
+  .point { position:absolute; z-index:2; width:clamp(24px, 3.6vw, 44px); aspect-ratio:1; transform:translate(-50%, -50%); border-radius:50%; border:1px solid transparent; background:transparent; color:#e5e5da; cursor:pointer; display:grid; place-items:center; }
+  .point span { visibility:hidden; }
+  .point:not(.off):hover, .point:focus-visible { border-color:#e5e5da; background:#151712dd; }
+  .point:not(.off):hover span, .point:focus-visible span { visibility:visible; }
+  .point[data-inspected="true"] span { color:#D0C58A; }
+  .exit { position:absolute; z-index:1; min-width:24px; min-height:24px; border:2px solid #D0C58A; border-radius:3px; background:#15171222; box-shadow:0 0 0 2px #151712a0; cursor:pointer; }
+  .exit:hover, .exit:focus-visible { outline:2px solid #E5E5DA; background:#D0C58A40; }
 </style>
 <div id="scene" role="group" aria-label="장면 조사 지점"><span id="fallback" hidden></span></div>
 <script>
@@ -38,11 +40,11 @@
     scene.style.backgroundImage = args.source ? 'url("' + args.source + '")' : "";
     fallback.hidden = Boolean(args.source);
     fallback.textContent = args.title;
-    for (const point of args.points) {
+    const targets = args.door ? [...args.points, args.door] : args.points;
+    for (const point of targets) {
       if (!buttons.has(point.id)) {
         const button = document.createElement("button");
         const dot = document.createElement("span");
-        dot.textContent = "+";
         dot.setAttribute("aria-hidden", "true");
         button.append(dot);
         button.addEventListener("click", () => {
@@ -53,14 +55,22 @@
         buttons.set(point.id, button);
       }
       const button = buttons.get(point.id);
-      button.className = args.markers ? "" : "off";
+      const isDoor = point.id === "exit";
+      button.className = isDoor ? "exit" : args.markers ? "point" : "point off";
+      button.dataset.inspected = Boolean(point.inspected);
+      button.firstElementChild.textContent = isDoor ? "" : point.inspected ? "✓" : "+";
       button.style.left = point.x + "%";
       button.style.top = point.y + "%";
-      button.title = point.name;
-      button.setAttribute("aria-label", point.name);
+      if (isDoor) {
+        button.style.width = point.width + "%";
+        button.style.height = point.height + "%";
+      }
+      const label = point.inspected ? point.name + " · 조사 완료" : point.name;
+      button.title = label;
+      button.setAttribute("aria-label", label);
     }
     for (const [id, button] of buttons) {
-      if (!args.points.some(point => point.id === id)) {
+      if (!targets.some(point => point.id === id)) {
         button.remove();
         buttons.delete(id);
       }

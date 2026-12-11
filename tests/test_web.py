@@ -35,15 +35,26 @@ class WebTests(unittest.TestCase):
             for object_id in room["objects"]:
                 self.app.button(object_id).click()
                 self.run_app()
+                self.assertIn(object_id, self.app.session_state["inspected"])
+                self.assertIn("조사 완료", self.app.button(object_id).label)
                 if object_id in ("L01_FRAME", "L02_DEVICE"):
                     next(button for button in self.app.button if button.label.endswith(" 사용")).click()
                     self.run_app()
                 else:
-                    self.press("닫기")
-            self.app.text_input[0].set_value(room["password"])
-            self.press("암호 검증")
+                    # AppTest에서 Streamlit 내장 X는 위젯으로 노출되지 않는다.
+                    self.app.session_state["dialog_request"] = None
+                    self.run_app()
+            run_number = self.app.session_state["run_number"]
+            self.app.session_state[f"code_{run_number}_{level}"] = {
+                "code": room["password"], "nonce": f"test-{level}",
+            }
+            self.run_app()
             if level < 2:
-                self.press("문을 통과한다")
+                self.app.session_state[f"scene_{run_number}_{level}_changed"] = {
+                    "id": "exit", "nonce": f"door-{level}",
+                }
+                self.run_app()
+                self.assertEqual(self.app.session_state["game"]["current_level"], level + 1)
         result = self.app.session_state["game"]["result"]
         self.assertTrue(result["success"])
         self.assertEqual(result["clues"], 16)
