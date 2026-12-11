@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px "Noto Sans KR", sans-serif; }
+  #scene { position: relative; width: 100%; aspect-ratio: 16/9; background: #252820 center/cover no-repeat; overflow: hidden; border: 1px solid #535747; border-radius: 4px; }
+  #scene.v0 { background-color: #807653; }
+  #scene.v1 { background-color: #806957; }
+  #scene.v2 { background-color: #427c80; }
+  #scene.fx::after { content: ""; position:absolute; inset:0; pointer-events:none; background: radial-gradient(ellipse, transparent 48%, #0007), repeating-linear-gradient(transparent 0 3px, #1112 3px 4px), repeating-radial-gradient(circle at 31% 74%, #fff0 0 6px, #fff1 7px, #0000 8px 13px); }
+  #scene.fx { animation: fade 320ms ease-out; }
+  @keyframes fade { from { opacity: .2; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { #scene.fx { animation: none; } }
+  #fallback { position: absolute; inset: 0; display: grid; place-items: center; color: #e5e5da; pointer-events: none; }
+  #fallback[hidden] { display: none; }
+  button { position:absolute; z-index:1; width:clamp(24px, 3.6vw, 44px); aspect-ratio:1; transform:translate(-50%, -50%); border-radius:50%; border:1px solid #d0c58a; background:#151712bb; color:#e5e5da; cursor:pointer; display:grid; place-items:center; }
+  button.off { background:transparent; border-color:transparent; }
+  button.off span { visibility:hidden; }
+  button:focus-visible, button:hover { outline:2px solid #e5e5da; background:#151712dd; }
+  button:focus-visible span, button:hover span { visibility:visible; }
+</style>
+<div id="scene" role="group" aria-label="장면 조사 지점"><span id="fallback" hidden></span></div>
+<script>
+  const scene = document.getElementById("scene");
+  const fallback = document.getElementById("fallback");
+  const parentOrigin = document.referrer ? new URL(document.referrer).origin : null;
+  function send(type, payload = {}) {
+    parent.postMessage({isStreamlitMessage: true, type, ...payload}, parentOrigin || "*");
+  }
+  // Streamlit에 상대 위치의 대상 ID를 전달한다. Python 쪽에서 현재 공간 ID를 재검증한다.
+  const buttons = new Map();
+  window.addEventListener("message", event => {
+    if (event.source !== parent || (parentOrigin && event.origin !== parentOrigin)) return;
+    if (event.data?.type !== "streamlit:render") return;
+    const args = event.data.args;
+    scene.className = "v" + args.variant + (args.effects ? " fx" : "");
+    scene.style.backgroundImage = args.source ? 'url("' + args.source + '")' : "";
+    fallback.hidden = Boolean(args.source);
+    fallback.textContent = args.title;
+    for (const point of args.points) {
+      if (!buttons.has(point.id)) {
+        const button = document.createElement("button");
+        const dot = document.createElement("span");
+        dot.textContent = "+";
+        dot.setAttribute("aria-hidden", "true");
+        button.append(dot);
+        button.addEventListener("click", () => {
+          const nonce = Date.now() + "-" + Math.random();
+          send("streamlit:setComponentValue", {dataType: "json", value: {id: point.id, nonce}});
+        });
+        scene.append(button);
+        buttons.set(point.id, button);
+      }
+      const button = buttons.get(point.id);
+      button.className = args.markers ? "" : "off";
+      button.style.left = point.x + "%";
+      button.style.top = point.y + "%";
+      button.title = point.name;
+      button.setAttribute("aria-label", point.name);
+    }
+    for (const [id, button] of buttons) {
+      if (!args.points.some(point => point.id === id)) {
+        button.remove();
+        buttons.delete(id);
+      }
+    }
+  });
+  new ResizeObserver(() => send("streamlit:setFrameHeight", {height: Math.ceil(scene.getBoundingClientRect().height)})).observe(scene);
+  send("streamlit:componentReady", {apiVersion: 1});
+</script>
+</html>
